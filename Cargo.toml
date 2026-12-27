@@ -1,0 +1,12 @@
+[package]
+name = "partial-identification-lp"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Sharp partial-identification bounds via conditional linear programs, with primal/dual certificates a checker can verify"
+repository = "https://github.com/SuperInstance/partial-identification-lp"
+readme = "README.md"
+keywords = ["identification", "linear-programming", "causal-inference", "bounds", "certificates"]
+categories = ["mathematics", "science"]
+
+[dependencies]
