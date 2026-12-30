@@ -17,7 +17,12 @@ fn main() {
     let mut lines = String::new();
     // 8 synthetic strata with varying compliance/outcome joints.
     let mut strata = Vec::new();
-    let mut pooled = Observed { p11: 0.0, p01: 0.0, p10: 0.0, p00: 0.0 };
+    let mut pooled = Observed {
+        p11: 0.0,
+        p01: 0.0,
+        p10: 0.0,
+        p00: 0.0,
+    };
     for s in 0..8 {
         let w = 1.0 / 8.0;
         let p11 = 0.10 + 0.03 * s as f64;
@@ -71,7 +76,12 @@ fn main() {
     );
     for g in [1.0, 1.5, 2.0, 4.0, f64::INFINITY] {
         let b = missing_mean_bounds(0.24, 0.8, g).unwrap();
-        lines += &format!("gamma {g}: [{:.6}, {:.6}] width {:.6}\n", b.lo, b.hi, b.width());
+        lines += &format!(
+            "gamma {g}: [{:.6}, {:.6}] width {:.6}\n",
+            b.lo,
+            b.hi,
+            b.width()
+        );
     }
     let iv = iv_ate_bounds([[0.55, 0.05, 0.25, 0.15], [0.20, 0.20, 0.10, 0.50]]).unwrap();
     lines += &format!(

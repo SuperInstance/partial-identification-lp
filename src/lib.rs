@@ -88,7 +88,10 @@ pub struct LpProblem {
 }
 impl LpProblem {
     pub fn new(c: Vec<f64>) -> Self {
-        LpProblem { c, ..Default::default() }
+        LpProblem {
+            c,
+            ..Default::default()
+        }
     }
     fn validate(&self) -> Result<()> {
         let n = self.c.len();
@@ -161,7 +164,7 @@ fn standard_form(p: &LpProblem, sense: Sense) -> StandardForm {
             _ => 1,
         })
         .sum::<usize>()
-        .max(extra.min(usize::MAX));
+        .max(extra);
     let ntot = n + extra;
     let mut a = vec![vec![0.0; ntot]; m];
     let mut b = vec![0.0; m];
@@ -194,10 +197,16 @@ fn standard_form(p: &LpProblem, sense: Sense) -> StandardForm {
         }
     }
     let mut c = vec![0.0; ntot];
-    for i in 0..n {
-        c[i] = sign * p.c[i];
+    for (i, value) in p.c.iter().enumerate() {
+        c[i] = sign * value;
     }
-    StandardForm { a, b, c, artificial, init_basis }
+    StandardForm {
+        a,
+        b,
+        c,
+        artificial,
+        init_basis,
+    }
 }
 
 /// Invert a small dense matrix by Gauss–Jordan with partial pivoting.
@@ -211,9 +220,8 @@ fn invert(mat: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
         })
         .collect();
     for col in 0..m {
-        let piv = (col..m).max_by(|&x, &y| {
-            aug[x][col].abs().partial_cmp(&aug[y][col].abs()).unwrap()
-        })?;
+        let piv =
+            (col..m).max_by(|&x, &y| aug[x][col].abs().partial_cmp(&aug[y][col].abs()).unwrap())?;
         if aug[piv][col].abs() < 1e-12 {
             return None;
         }
@@ -225,9 +233,9 @@ fn invert(mat: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
         for r in 0..m {
             if r != col && aug[r][col] != 0.0 {
                 let f = aug[r][col];
-                for k in 0..2 * m {
-                    let pc = aug[col][k];
-                    aug[r][k] -= f * pc;
+                let pivot_row = aug[col].clone();
+                for (k, entry) in aug[r].iter_mut().enumerate() {
+                    *entry -= f * pivot_row[k];
                 }
             }
         }
@@ -248,23 +256,22 @@ fn basis_inverse(sf: &StandardForm, basis: &[usize]) -> Option<Vec<Vec<f64>>> {
 fn simplex(
     sf: &StandardForm,
     cost: &[f64],
-    basis: &mut Vec<usize>,
+    basis: &mut [usize],
     forbid_artificial: bool,
 ) -> Result<f64> {
     let m = sf.b.len();
-    let ntot = sf.c.len();
     if m == 0 {
         // No constraints: unbounded iff some allowed cost is positive.
-        for j in 0..ntot {
-            if cost[j] > TOL && !(forbid_artificial && sf.artificial[j]) {
+        for (j, &cj) in cost.iter().enumerate() {
+            if cj > TOL && !(forbid_artificial && sf.artificial[j]) {
                 return Err(Error::Unbounded);
             }
         }
         return Ok(0.0);
     }
     for _ in 0..100_000 {
-        let binv = basis_inverse(sf, basis)
-            .ok_or_else(|| Error::Numerical("singular basis".into()))?;
+        let binv =
+            basis_inverse(sf, basis).ok_or_else(|| Error::Numerical("singular basis".into()))?;
         let xb: Vec<f64> = (0..m)
             .map(|i| (0..m).map(|k| binv[i][k] * sf.b[k]).sum())
             .collect();
@@ -275,11 +282,11 @@ fn simplex(
         let in_basis = |j: usize| basis.contains(&j);
         // Bland entering: smallest index with positive reduced cost.
         let mut entering = None;
-        for j in 0..ntot {
+        for (j, &cj) in cost.iter().enumerate() {
             if in_basis(j) || (forbid_artificial && sf.artificial[j]) {
                 continue;
             }
-            let rc = cost[j] - (0..m).map(|i| y[i] * sf.a[i][j]).sum::<f64>();
+            let rc = cj - (0..m).map(|i| y[i] * sf.a[i][j]).sum::<f64>();
             if rc > 1e-9 {
                 entering = Some(j);
                 break;
@@ -300,9 +307,12 @@ fn simplex(
             if d[i] > 1e-11 {
                 let ratio = xb[i].max(0.0) / d[i];
                 let cand = (ratio, basis[i], i);
-                if best.map_or(true, |b| {
-                    ratio < b.0 - 1e-12 || ((ratio - b.0).abs() <= 1e-12 && basis[i] < b.1)
-                }) {
+                // `Option::is_none_or` needs Rust 1.82; this crate's floor is 1.70.
+                let better = best.is_none()
+                    || best.is_some_and(|b| {
+                        ratio < b.0 - 1e-12 || ((ratio - b.0).abs() <= 1e-12 && basis[i] < b.1)
+                    });
+                if better {
                     best = Some(cand);
                 }
             }
@@ -351,8 +361,8 @@ impl Certificate {
             }
             xfull[j] = xb[i].max(0.0);
         }
-        for j in 0..ntot {
-            if sf.artificial[j] && xfull[j] > tol {
+        for (j, &xf) in xfull.iter().enumerate() {
+            if sf.artificial[j] && xf > tol {
                 return Err(Error::Numerical("artificial positive".into()));
             }
         }
@@ -362,8 +372,8 @@ impl Certificate {
                 return Err(Error::Numerical("primal infeasible (row)".into()));
             }
         }
-        for i in 0..p.c.len() {
-            if (xfull[i] - self.x[i]).abs() > 1e-6 * (1.0 + self.x[i].abs()) {
+        for (i, &xi) in self.x.iter().enumerate() {
+            if (xfull[i] - xi).abs() > 1e-6 * (1.0 + xi.abs()) {
                 return Err(Error::Numerical("x does not match basis".into()));
             }
         }
@@ -371,11 +381,11 @@ impl Certificate {
         let y: Vec<f64> = (0..m)
             .map(|k| (0..m).map(|i| sf.c[self.basis[i]] * binv[i][k]).sum())
             .collect();
-        for j in 0..ntot {
+        for (j, &scj) in sf.c.iter().enumerate() {
             if sf.artificial[j] {
                 continue;
             }
-            let rc = sf.c[j] - (0..m).map(|i| y[i] * sf.a[i][j]).sum::<f64>();
+            let rc = scj - (0..m).map(|i| y[i] * sf.a[i][j]).sum::<f64>();
             if rc > tol {
                 return Err(Error::Numerical("dual infeasible".into()));
             }
@@ -386,7 +396,11 @@ impl Certificate {
         if gap > tol * (1.0 + primal_obj.abs()) {
             return Err(Error::Numerical("duality gap".into()));
         }
-        let signed = if self.sense == Sense::Max { primal_obj } else { -primal_obj };
+        let signed = if self.sense == Sense::Max {
+            primal_obj
+        } else {
+            -primal_obj
+        };
         if (signed - self.value).abs() > 1e-6 * (1.0 + self.value.abs()) {
             return Err(Error::Numerical("value mismatch".into()));
         }
@@ -417,8 +431,7 @@ pub fn solve(p: &LpProblem, sense: Sense) -> Result<Certificate> {
                         if sf.artificial[j] || basis.contains(&j) {
                             continue;
                         }
-                        let coeff: f64 =
-                            (0..sf.b.len()).map(|k| binv[row][k] * sf.a[k][j]).sum();
+                        let coeff: f64 = (0..sf.b.len()).map(|k| binv[row][k] * sf.a[k][j]).sum();
                         if coeff.abs() > 1e-9 {
                             basis[row] = j;
                             break;
@@ -433,8 +446,8 @@ pub fn solve(p: &LpProblem, sense: Sense) -> Result<Certificate> {
     let m = sf.b.len();
     let mut x = vec![0.0; p.c.len()];
     if m > 0 {
-        let binv = basis_inverse(&sf, &basis)
-            .ok_or_else(|| Error::Numerical("singular basis".into()))?;
+        let binv =
+            basis_inverse(&sf, &basis).ok_or_else(|| Error::Numerical("singular basis".into()))?;
         for i in 0..m {
             let v: f64 = (0..m).map(|k| binv[i][k] * sf.b[k]).sum();
             if sf.artificial[basis[i]] && v > 1e-7 {
@@ -446,7 +459,12 @@ pub fn solve(p: &LpProblem, sense: Sense) -> Result<Certificate> {
         }
     }
     let value = if sense == Sense::Max { obj } else { -obj };
-    let cert = Certificate { sense, value, x, basis };
+    let cert = Certificate {
+        sense,
+        value,
+        x,
+        basis,
+    };
     cert.verify(p, 1e-6)?;
     Ok(cert)
 }
@@ -559,7 +577,9 @@ impl Observed {
             .any(|v| *v < 0.0 || !v.is_finite())
             || (s - 1.0).abs() > 1e-9
         {
-            return Err(Error::BadInput("observed joint must be a distribution".into()));
+            return Err(Error::BadInput(
+                "observed joint must be a distribution".into(),
+            ));
         }
         Ok(())
     }
@@ -635,10 +655,12 @@ pub fn missing_mean_bounds(p_y1_obs: f64, p_obs: f64, gamma: f64) -> Result<Boun
 /// is encoded by types: potential outcomes do not depend on z).
 /// `obs[z] = [P(Y0,D0|z), P(Y0,D1|z), P(Y1,D0|z), P(Y1,D1|z)]`.
 pub fn iv_ate_bounds(obs: [[f64; 4]; 2]) -> Result<Bounds> {
-    for z in 0..2 {
-        let s: f64 = obs[z].iter().sum();
-        if obs[z].iter().any(|v| *v < 0.0 || !v.is_finite()) || (s - 1.0).abs() > 1e-9 {
-            return Err(Error::BadInput("IV observed rows must be distributions".into()));
+    for row in obs.iter() {
+        let s: f64 = row.iter().sum();
+        if row.iter().any(|v| *v < 0.0 || !v.is_finite()) || (s - 1.0).abs() > 1e-9 {
+            return Err(Error::BadInput(
+                "IV observed rows must be distributions".into(),
+            ));
         }
     }
     let idx = |y0: usize, y1: usize, d0: usize, d1: usize| y0 + 2 * y1 + 4 * d0 + 8 * d1;
@@ -653,7 +675,7 @@ pub fn iv_ate_bounds(obs: [[f64; 4]; 2]) -> Result<Bounds> {
         }
     }
     let mut p = LpProblem::new(c);
-    for z in 0..2 {
+    for (z, obs_z) in obs.iter().enumerate() {
         for y in 0..2 {
             for d in 0..2 {
                 let mut row = vec![0.0; 16];
@@ -670,7 +692,7 @@ pub fn iv_ate_bounds(obs: [[f64; 4]; 2]) -> Result<Bounds> {
                         }
                     }
                 }
-                p.eq.push((row, obs[z][y * 2 + d]));
+                p.eq.push((row, obs_z[y * 2 + d]));
             }
         }
     }
@@ -791,7 +813,12 @@ mod tests {
 
     #[test]
     fn manski_ate_textbook() {
-        let obs = Observed { p11: 0.30, p01: 0.20, p10: 0.10, p00: 0.40 };
+        let obs = Observed {
+            p11: 0.30,
+            p01: 0.20,
+            p10: 0.10,
+            p00: 0.40,
+        };
         let b = ate_bounds(&obs, false).unwrap();
         // E[Y1] in [0.30, 0.80], E[Y0] in [0.10, 0.60] -> ATE in [-0.30, 0.70]?
         // Sharp LP answer is what we assert against the closed form:
@@ -805,7 +832,12 @@ mod tests {
 
     #[test]
     fn monotone_response_narrows_and_floors_at_zero() {
-        let obs = Observed { p11: 0.30, p01: 0.20, p10: 0.10, p00: 0.40 };
+        let obs = Observed {
+            p11: 0.30,
+            p01: 0.20,
+            p10: 0.10,
+            p00: 0.40,
+        };
         let b = ate_bounds(&obs, true).unwrap();
         assert!(b.lo >= -1e-9, "MTR lo {}", b.lo);
         assert!(b.width() < 1.0);
@@ -830,7 +862,11 @@ mod tests {
             assert!(b.verify(1e-9));
         }
         let mar = missing_mean_bounds(0.24, 0.8, 1.0).unwrap();
-        assert!(approx(mar.lo, 0.3) && approx(mar.hi, 0.3), "MAR point {}", mar.lo);
+        assert!(
+            approx(mar.lo, 0.3) && approx(mar.hi, 0.3),
+            "MAR point {}",
+            mar.lo
+        );
         let manski = missing_mean_bounds(0.24, 0.8, f64::INFINITY).unwrap();
         assert!(approx(manski.lo, 0.24) && approx(manski.hi, 0.44));
     }
@@ -854,23 +890,37 @@ mod tests {
             .sum();
         let mut obs = [[0.0; 4]; 2];
         for ((y0, y1, d0, d1), m) in types {
-            for z in 0..2 {
+            for (z, obs_z) in obs.iter_mut().enumerate() {
                 let d = if z == 0 { d0 } else { d1 };
                 let y = if d == 0 { y0 } else { y1 };
-                obs[z][y * 2 + d] += m;
+                obs_z[y * 2 + d] += m;
             }
         }
         let b = iv_ate_bounds(obs).unwrap();
-        assert!(b.lo <= true_ate + 1e-9 && true_ate <= b.hi + 1e-9,
-            "true {true_ate} not in [{}, {}]", b.lo, b.hi);
+        assert!(
+            b.lo <= true_ate + 1e-9 && true_ate <= b.hi + 1e-9,
+            "true {true_ate} not in [{}, {}]",
+            b.lo,
+            b.hi
+        );
         assert!(b.verify(1e-9));
         // Manski (no IV) on the z=1 arm alone must be at least as wide.
         let m = ate_bounds(
-            &Observed { p11: obs[1][3], p01: obs[1][1], p10: obs[1][2], p00: obs[1][0] },
+            &Observed {
+                p11: obs[1][3],
+                p01: obs[1][1],
+                p10: obs[1][2],
+                p00: obs[1][0],
+            },
             false,
         )
         .unwrap();
-        assert!(b.width() <= m.width() + 1e-9, "IV {} vs Manski {}", b.width(), m.width());
+        assert!(
+            b.width() <= m.width() + 1e-9,
+            "IV {} vs Manski {}",
+            b.width(),
+            m.width()
+        );
     }
 
     #[test]
@@ -908,7 +958,12 @@ mod tests {
 
     #[test]
     fn tampered_certificate_rejected() {
-        let obs = Observed { p11: 0.30, p01: 0.20, p10: 0.10, p00: 0.40 };
+        let obs = Observed {
+            p11: 0.30,
+            p01: 0.20,
+            p10: 0.10,
+            p00: 0.40,
+        };
         let mut b = ate_bounds(&obs, false).unwrap();
         b.hi_cert.value += 0.1; // claim a wider bound than certified
         assert!(!b.verify(1e-9));
