@@ -1,14 +1,16 @@
 [package]
 name = "partial-identification-lp"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
-license = "MIT"
+rust-version = "1.70"
 description = "Sharp partial-identification bounds via conditional linear programs, with primal/dual certificates a checker can verify"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/SuperInstance/partial-identification-lp"
-documentation = "https://docs.rs/partial-identification-lp"
 homepage = "https://crates.io/crates/partial-identification-lp"
+documentation = "https://docs.rs/partial-identification-lp"
 readme = "README.md"
 keywords = ["causal-inference", "linear-programming", "bounds", "econometrics", "optimization"]
 categories = ["science", "mathematics"]
+exclude = ["target"]
 
 [dependencies]
